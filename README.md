@@ -1,0 +1,28 @@
+# 盛碗虫（安） · Bowlbug Anthony
+
+《杀戮尖塔 2》外观模组，已在 Steam Windows **v0.114.0** 验证。
+
+[下载安装包 BowlbugAnthony.zip](../../releases/latest/download/BowlbugAnthony.zip)
+
+- 盛碗虫（石）背上的岩石改为参考图中的襁褓和安东尼；红色虫身、眼睛和四条腿继续使用游戏原贴图。
+- 襁褓沿用原版岩石的 `items` 插槽和 `item` 骨骼。原版待机、头槌、受击、眩晕、苏醒及死亡动作沿用游戏自己的动画数据。
+- 播放原版死亡动画时，襁褓沿碎裂边缘变灰、消散，灰烬从当时衣料所在的位置向上飘散。
+- 简体中文显示「盛碗虫（安）」，繁体中文显示「盛碗蟲（安）」。其他盛碗虫、伤害、敌人逻辑和原版音效不变。
+
+![原版死亡动作上叠加的化灰效果](preview/死亡动画.gif)
+
+## 安装与卸载
+
+把安装包中的整个 `BowlbugAnthony` 文件夹解压到游戏的 `mods` 目录，然后重新启动游戏。目录中应有 `BowlbugAnthony.json` 和 `BowlbugAnthony.pck` 两个文件，不需要额外的库。
+
+要卸载，退出游戏后删除 `mods/BowlbugAnthony`。如果使用另一个替换同一怪物场景的模组，请在游戏的模组菜单中只开启其中一个。
+
+## 从源文件构建
+
+使用 Python 3.10 或更新版本。将下面的路径替换成你的游戏安装目录；脚本读取[所需原版资源](docs/原版资源清单.md)并打包到 `dist`：
+
+```sh
+python tools/build_mod.py --game "D:/SteamLibrary/steamapps/common/Slay the Spire 2"
+```
+
+仓库包含打包所需的襁褓贴图。如需用同一张参考图重新裁切，安装 `Pillow`、`numpy`、`scipy` 和 `opencv-python-headless`，再运行 `python tools/make_cargo_art.py --reference /path/to/reference.png`。完整参考图未随项目发布。

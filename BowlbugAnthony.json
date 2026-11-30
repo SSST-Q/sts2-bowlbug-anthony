@@ -1,0 +1,12 @@
+{
+  "id": "BowlbugAnthony",
+  "name": "盛碗虫（安）",
+  "author": "Codex",
+  "description": "让石头盛碗虫载着襁褓中的安东尼，并在其死亡时让安东尼随灰飞散。",
+  "version": "1.0.0",
+  "min_game_version": "v0.114.0",
+  "has_pck": true,
+  "has_dll": false,
+  "dependencies": [],
+  "affects_gameplay": false
+}
