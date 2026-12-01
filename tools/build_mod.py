@@ -121,10 +121,16 @@ def build(args):
         staged = Path(temporary) / MOD
         staged.mkdir()
         resources = Path(temporary) / "resources"
-        shutil.copytree(ROOT / "resources", resources)
+        resources.mkdir()
+        # Package only authored inputs and regenerated outputs. In particular,
+        # never copy old generated atlases from a previous local build.
+        shutil.copytree(ROOT / "resources" / MOD, resources / MOD,
+                        ignore=shutil.ignore_patterns("art", "__pycache__"))
         build_art(find_game_pack(args.game), ROOT / "art/bowlbug_anthony.png", resources)
         required = (
             f"{MOD}/ash_effect.gd",
+            f"{MOD}/cargo_overlay.gd",
+            f"{MOD}/art/anthony_angry.ctex",
             f"{MOD}/localization/zhs/monsters.json",
             "scenes/creature_visuals/bowlbug_rock.tscn",
         )

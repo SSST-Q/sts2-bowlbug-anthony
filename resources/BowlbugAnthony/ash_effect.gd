@@ -1,14 +1,17 @@
 extends Node2D
-## Runs only on the rock Bowlbug. The stock animation state and item bone remain authoritative.
+## Runs only on the rock Bowlbug. The stock animations drive the expression and ash.
 
-const DISSOLVE: Shader = preload("res://BowlbugAnthony/ash_dissolve.gdshader")
-const SILHOUETTE := "res://BowlbugAnthony/art/anthony_silhouette.png"
+const NORMAL_TEXTURE: Texture2D = preload("res://BowlbugAnthony/art/anthony_normal.ctex")
+const ANGRY_TEXTURE: Texture2D = preload("res://BowlbugAnthony/art/anthony_angry.ctex")
 const FIT := "res://BowlbugAnthony/art/anthony_silhouette.json"
 const DISSOLVE_START := 0.075
 const DISSOLVE_END := 0.49
 const PARTICLE_END := 1.65
 const ITEM_CENTER := Vector2(-26.730831, 80.160645)
 const ITEM_SIZE := Vector2(329.0, 286.0)
+## The last head-shake blur in wake_up clears at frame 24 (30 fps).
+const WAKE_SHAKE_END := 24.0 / 30.0
+const ANGRY_CLIPS := ["stun", "stunned_loop", "hurt_stunned", "headbutt_stunned", "wake_up"]
 static var _flake := PackedVector2Array([Vector2(-1.0, -0.2), Vector2(-0.2, -0.78),
 	Vector2(0.88, -0.41), Vector2(0.63, 0.32), Vector2(-0.31, 0.53)])
 
@@ -26,10 +29,12 @@ class Grain:
 	var haze: bool
 
 var _spine: Node2D
+var _overlay: Node2D
 var _track: Object
-var _slot_node: Node2D
-var _material: ShaderMaterial
+var _waiting_for_last_shake := false
 var _silhouette: Image
+var _angry_silhouette: Image
+var _angry := false
 var _fit: Dictionary = {}
 var _haze: Texture2D
 var _grains: Array[Grain] = []
@@ -39,44 +44,62 @@ var _time := 0.0
 
 func _ready() -> void:
 	_spine = get_parent().get_node_or_null("Visuals") as Node2D
-	if _spine == null or not _spine.has_signal(&"animation_started"):
+	_overlay = get_parent().get_node_or_null("AnthonyOverlay") as Node2D
+	if _spine == null or _overlay == null or not _spine.has_signal(&"animation_started"):
 		return
 	# Render airborne ash in front of the creature, while the dissolving cargo stays in its native slot.
 	z_index = 2
 	_spine.connect(&"animation_started", _animation_started)
-	_spine.connect(&"animation_interrupted", _animation_interrupted)
-	_spine.connect(&"animation_ended", _animation_interrupted)
+	_spine.connect(&"animation_ended", _animation_ended)
 
 
 func _animation_started(_sprite: Object, _state: Object, entry: Object) -> void:
 	if int(entry.call(&"get_track_index")) != 0:
 		return
-	var animation := entry.call(&"get_animation") as Object
-	if animation == null or String(animation.call(&"get_name")) != "die":
-		_reset()
-		return
+	var name := _animation_name(entry)
+	if name != "die":
+		_set_angry(name in ANGRY_CLIPS)
 	_reset()
-	if not _prepare():
+	if name == "wake_up":
+		_waiting_for_last_shake = true
+		_watch_pose(entry)
 		return
-	_material.set_shader_parameter(&"progress", -0.045)
-	_slot_node.call(&"set_normal_material", _material)
+	if name != "die" or not _prepare():
+		return
+	_watch_pose(entry)
+
+
+func _watch_pose(entry: Object) -> void:
 	_track = entry
 	_spine.connect(&"world_transforms_changed", _pose_updated)
 
 
-func _animation_interrupted(_sprite: Object, _state: Object, entry: Object) -> void:
-	if _material == null or int(entry.call(&"get_track_index")) != 0:
+func _animation_ended(_sprite: Object, state: Object, entry: Object) -> void:
+	if int(entry.call(&"get_track_index")) != 0:
 		return
-	var animation := entry.call(&"get_animation") as Object
-	if animation != null and String(animation.call(&"get_name")) == "die":
+	# Replaced tracks may end later than their successor has started blending. A
+	# track-zero clear has no successor and must restore the ordinary appearance.
+	if state.call(&"get_current", 0) == null:
+		_set_angry(false)
 		_reset()
+
+
+func _animation_name(entry: Object) -> String:
+	var animation := entry.call(&"get_animation") as Object
+	return "" if animation == null else String(animation.call(&"get_name"))
+
+
+func _set_angry(angry: bool) -> void:
+	if _angry != angry:
+		_angry = angry
+		_overlay.call(&"set_angry", angry)
 
 
 func _prepare() -> bool:
 	if _silhouette == null:
-		var silhouette := Image.new()
-		if silhouette.load_png_from_buffer(FileAccess.get_file_as_bytes(SILHOUETTE)) != OK:
-			push_warning("Bowlbug Anthony ash: could not read the silhouette PNG.")
+		var silhouette := NORMAL_TEXTURE.get_image()
+		if silhouette == null or silhouette.is_empty():
+			push_warning("Bowlbug Anthony ash: could not read the cargo texture.")
 			return false
 		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(FIT))
 		if not parsed is Dictionary or float(parsed.get("original_width", 0.0)) <= 0.0 or float(parsed.get("original_height", 0.0)) <= 0.0:
@@ -85,26 +108,17 @@ func _prepare() -> bool:
 		_silhouette = silhouette
 		_fit = parsed
 		_haze = _make_haze()
-	if _slot_node == null:
-		_slot_node = ClassDB.instantiate(&"SpineSlotNode") as Node2D
-		if _slot_node == null:
-			return false
-		_slot_node.name = "AnthonyCargoDissolve"
-		_slot_node.set(&"slot_name", "items")
-		_spine.add_child(_slot_node)
-	if _material == null:
-		_material = ShaderMaterial.new()
-		_material.shader = DISSOLVE
-		_material.set_shader_parameter(&"cargo_uv", Vector4(float(_fit.get("uv_x", 0.0)),
-			float(_fit.get("uv_y", 0.0)), float(_fit.get("uv_width", 1.0)), float(_fit.get("uv_height", 1.0))))
+	if _angry and _angry_silhouette == null:
+		var silhouette := ANGRY_TEXTURE.get_image()
+		if silhouette != null and silhouette.get_size() == _silhouette.get_size():
+			_angry_silhouette = silhouette
 	_make_grains()
 	return true
 
 
 func _reset() -> void:
 	_disconnect_pose()
-	if _slot_node != null and _material != null:
-		_slot_node.call(&"set_normal_material", null)
+	_overlay.call(&"set_dissolve_progress", -0.045)
 	_next_grain = 0
 	_time = 0.0
 	if not _grains.is_empty():
@@ -116,14 +130,21 @@ func _disconnect_pose() -> void:
 	if _spine != null and _spine.is_connected(&"world_transforms_changed", _pose_updated):
 		_spine.disconnect(&"world_transforms_changed", _pose_updated)
 	_track = null
+	_waiting_for_last_shake = false
 
 
 func _pose_updated(_sprite: Object) -> void:
 	if _track == null:
 		return
+	if _waiting_for_last_shake:
+		# Use the Spine animation clock so the swap follows speed changes and pauses.
+		if float(_track.call(&"get_animation_time")) >= WAKE_SHAKE_END - 0.0001:
+			_set_angry(false)
+			_disconnect_pose()
+		return
 	_time = float(_track.call(&"get_animation_time"))
 	var progress := lerpf(-0.045, 1.035, smoothstep(DISSOLVE_START, DISSOLVE_END, _time))
-	_material.set_shader_parameter(&"progress", progress)
+	_overlay.call(&"set_dissolve_progress", progress)
 	if _next_grain < _grains.size() and _grains[_next_grain].rank <= progress:
 		var skeleton := _spine.call(&"get_skeleton") as Object
 		if skeleton != null:
@@ -162,13 +183,14 @@ func _bone_to_canvas(bone: Object, point: Vector2) -> Vector2:
 func _make_grains() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(get_instance_id())
-	var size := _silhouette.get_size()
+	var silhouette := _angry_silhouette if _angry and _angry_silhouette != null else _silhouette
+	var size := silhouette.get_size()
 	for i in 1200:
 		if _grains.size() >= 158:
 			break
 		var uv := Vector2(rng.randf(), rng.randf())
 		var pixel := Vector2i(int(uv.x * (size.x - 1)), int(uv.y * (size.y - 1)))
-		var c := _silhouette.get_pixelv(pixel)
+		var c := silhouette.get_pixelv(pixel)
 		if c.a < 0.70:
 			continue
 		var g := Grain.new()

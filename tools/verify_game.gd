@@ -4,7 +4,8 @@ extends SceneTree
 
 const SCENES := "res://scenes/creature_visuals/bowlbug_"
 const VANILLA := "res://animations/monsters/bowlbug/bowlbug_skel_data.tres"
-const ANTHONY := "res://BowlbugAnthony/art/bowlbug_anthony_skel_data.tres"
+const NORMAL := "res://BowlbugAnthony/art/anthony_normal.ctex"
+const ANGRY := "res://BowlbugAnthony/art/anthony_angry.ctex"
 const CLIPS := ["idle_loop", "buff", "headbutt", "headbutt_stunned", "hurt", "hurt_stunned",
 	"stun", "stunned_loop", "wake_up", "die"]
 
@@ -33,13 +34,14 @@ func _verify() -> void:
 	var baseline = vanilla_instance.get_node("Visuals")
 	var anthony = anthony_instance.get_node("Visuals")
 	var ash := anthony_instance.get_node_or_null("AnthonyAsh")
-	if baseline.get_skeleton_data_res().resource_path != VANILLA or anthony.get_skeleton_data_res().resource_path != ANTHONY or ash == null:
+	var overlay := anthony_instance.get_node_or_null("AnthonyOverlay")
+	if baseline.get_skeleton_data_res().resource_path != VANILLA or anthony.get_skeleton_data_res().resource_path != VANILLA or ash == null or overlay == null:
 		_fail("Rock visual overlay or ash script missing")
 		return
 	for variant in ["nectar", "egg", "silk"]:
 		var scene := load(SCENES + variant + ".tscn") as PackedScene
 		var instance := scene.instantiate()
-		var unaffected = instance.get_node("Visuals").get_skeleton_data_res().resource_path == VANILLA and not instance.has_node("AnthonyAsh")
+		var unaffected = instance.get_node("Visuals").get_skeleton_data_res().resource_path == VANILLA and not instance.has_node("AnthonyAsh") and not instance.has_node("AnthonyOverlay")
 		instance.free()
 		if not unaffected:
 			_fail(variant + " must keep its vanilla visual")
@@ -84,12 +86,39 @@ func _verify() -> void:
 					return
 		print("[Bowlbug verification] %s: %d vanilla bone poses matched at each of 13 samples" % [clip, names.size()])
 
-	var png_bytes := FileAccess.get_file_as_bytes("res://BowlbugAnthony/art/anthony_silhouette.png")
-	var image := Image.new()
-	var loaded := image.load_png_from_buffer(png_bytes) == OK
-	var texture := load("res://animations/monsters/bowlbug/bowlbug_anthony.ctex") as Texture2D
-	if not loaded or texture == null or image.get_size() != Vector2i(texture.get_size()):
-		_fail("Cargo texture failed to load or differs in size from the ash silhouette")
+	var normal := load(NORMAL) as Texture2D
+	var angry := load(ANGRY) as Texture2D
+	if normal == null or angry == null or normal.get_size() != angry.get_size() or normal.get_image().get_data() == angry.get_image().get_data():
+		_fail("The two cargo textures must differ and share one fit")
+		return
+	var cargo := anthony.get_node_or_null("AnthonyItemLayer/AnthonyCargo") as Sprite2D
+	if cargo == null:
+		_fail("Native cargo follower was not created")
+		return
+	var state = anthony.get_animation_state()
+	for item in [["idle_loop", NORMAL], ["stun", ANGRY], ["stunned_loop", ANGRY],
+			["hurt_stunned", ANGRY], ["wake_up", ANGRY], ["idle_loop", NORMAL],
+			["stun", ANGRY], ["die", ANGRY]]:
+		state.set_animation(item[0], false, 0)
+		anthony.update_skeleton(0.05)
+		if not cargo.visible or cargo.texture.resource_path != item[1]:
+			_fail("Unexpected cargo expression during " + item[0])
+			return
+		if item[0] == "wake_up":
+			# Keep the native wake-up track active even after the expression changes.
+			anthony.update_skeleton(0.74)
+			if cargo.texture.resource_path != ANGRY:
+				_fail("Anthony calmed down before the last shake ended")
+				return
+			anthony.update_skeleton(0.010001)
+			var track = state.get_current(0)
+			if cargo.texture.resource_path != NORMAL or track.get_animation().get_name() != "wake_up":
+				_fail("Anthony must calm down at the last shake, before idle")
+				return
+	for _frame in 15:
+		anthony.update_skeleton(1.0 / 30.0)
+	if ash.get("_next_grain") < 1 or cargo.material == null:
+		_fail("Death did not start the cargo dissolve and ash")
 		return
 	for locale in ["zhs", "zht"]:
 		var path := "res://BowlbugAnthony/localization/" + str(locale) + "/monsters.json"
@@ -98,7 +127,7 @@ func _verify() -> void:
 		if not ResourceLoader.exists(path) or not table is Dictionary or table.get("BOWLBUG_ROCK.name") != expected:
 			_fail("Invalid monster name override for " + locale)
 			return
-	print("[Bowlbug verification] all variant, texture, and localization checks passed")
+	print("[Bowlbug verification] all variant, texture, expression, death, and localization checks passed")
 	vanilla_instance.free()
 	anthony_instance.free()
 	quit(0)

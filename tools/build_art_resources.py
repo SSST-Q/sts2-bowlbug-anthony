@@ -13,9 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 BOWLBUG = 'animations/monsters/bowlbug'
 SCENE = 'scenes/creature_visuals/bowlbug_rock.tscn'
 ART = 'BowlbugAnthony/art'
-NEW_ATLAS = f'{ART}/bowlbug_anthony.spatlas'
-NEW_SKELETON_DATA = f'{ART}/bowlbug_anthony_skel_data.tres'
-NEW_TEXTURE = 'bowlbug_anthony.ctex'
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
 
@@ -72,57 +69,26 @@ def replace_once(pattern, replacement, source):
     return changed
 
 
-def make_atlas(original, width, height, fit):
-    atlas = json.loads(original)
-    source_path = atlas['source_path']
-    if source_path != f'res://{BOWLBUG}/bowlbug.atlas':
-        raise ValueError(f'Unexpected vanilla atlas source: {source_path}')
-
-    region = r'^rock/items\nbounds:\d+,\d+,(\d+),(\d+)\nrotate:90\n'
-    match = re.search(region, atlas['atlas_data'], re.MULTILINE)
-    if not match:
-        raise ValueError('Could not identify the original rock attachment region')
-    old_width, old_height = map(int, match.groups())
-    if fit['original_width'] * old_height != fit['original_height'] * old_width:
-        raise ValueError(f'Logical cargo dimensions must match the original {old_width}:{old_height} proportions')
-    ox, oy, ow, oh = (fit[k] for k in ('offset_x', 'offset_y', 'original_width', 'original_height'))
-
-    # A second page keeps the original pixels for every other region. The cargo
-    # stays in its original region attachment and uses the same logical bounds.
-    unchanged = replace_once(region, '', atlas['atlas_data'])
-    atlas['atlas_data'] = (
-        unchanged.rstrip('\n') + '\n\n'
-        f'{NEW_TEXTURE}\nsize:{width},{height}\nfilter:Linear,Linear\n'
-        f'rock/items\nbounds:0,0,{width},{height}\n'
-        f'offsets:{ox},{oy},{ow},{oh}\n'
-    )
-    atlas['source_path'] = f'res://{BOWLBUG}/bowlbug_anthony.atlas'
-    return json.dumps(atlas, ensure_ascii=False, separators=(',', ':')).encode()
-
-
-def make_skeleton_data(original):
-    source = original.decode()
-    source = replace_once(r'^(\[gd_resource [^\n]+) uid="[^"]+"\]$', r'\1]', source)
-    return replace_once(
-        rf'^(\[ext_resource type="SpineAtlasResource") uid="[^"]+" path="res://{BOWLBUG}/bowlbug\.atlas"',
-        rf'\1 path="res://{NEW_ATLAS}"', source,
-    ).encode()
-
-
-def make_scene(original, with_ash):
+def make_scene(original):
+    # The vanilla skeleton, atlas and texture must remain intact for effect mods
+    # that fingerprint them. Only add the two controllers to the original scene.
+    scene = original.decode()
+    expected = f'path="res://{BOWLBUG}/bowlbug_skel_data.tres"'
+    if expected not in scene or '[node name="Visuals" type="SpineSprite" parent="."]' not in scene:
+        raise ValueError('Unexpected Bowlbug Rock scene or Spine resource')
+    scene = replace_once(r'^(\[gd_scene load_steps=)(\d+)', lambda m: m[1] + str(int(m[2]) + 2), scene)
     scene = replace_once(
-        rf'^(\[ext_resource type="SpineSkeletonDataResource") uid="[^"]+" path="res://{BOWLBUG}/bowlbug_skel_data\.tres"',
-        rf'\1 path="res://{NEW_SKELETON_DATA}"', original.decode(),
+        r'^(\[ext_resource type="SpineSkeletonDataResource"[^\n]+)',
+        lambda m: m[1] + '\n'
+        '[ext_resource type="Script" path="res://BowlbugAnthony/cargo_overlay.gd" id="3_anoverlay"]\n'
+        '[ext_resource type="Script" path="res://BowlbugAnthony/ash_effect.gd" id="4_anash"]',
+        scene,
     )
-    if with_ash:
-        scene = replace_once(r'^(\[gd_scene load_steps=)(\d+)', lambda m: m[1] + str(int(m[2]) + 1), scene)
-        scene = replace_once(
-            r'^(\[ext_resource type="SpineSkeletonDataResource"[^\n]+)',
-            '\\1\n[ext_resource type="Script" path="res://BowlbugAnthony/ash_effect.gd" id="3_anash"]',
-            scene,
-        )
-        scene = scene.rstrip() + '\n\n[node name="AnthonyAsh" type="Node2D" parent="."]\nscript = ExtResource("3_anash")\n'
-    return scene.encode()
+    return (scene.rstrip() + '\n\n'
+            '[node name="AnthonyOverlay" type="Node2D" parent="."]\n'
+            'script = ExtResource("3_anoverlay")\n\n'
+            '[node name="AnthonyAsh" type="Node2D" parent="."]\n'
+            'script = ExtResource("4_anash")\n').encode()
 
 
 def read_fit(path, width, height):
@@ -138,30 +104,33 @@ def read_fit(path, width, height):
     return fit
 
 
-def build(game, art, output, fit_path=None, with_ash=True):
+def build(game, art, output, fit_path=None, angry_art=None):
     pck = game / 'SlayTheSpire2.pck' if game.is_dir() else game
-    atlas_import = f'{BOWLBUG}/bowlbug.atlas.import'
-    skeleton_data = f'{BOWLBUG}/bowlbug_skel_data.tres'
-    vanilla = read_pck(pck, (atlas_import, skeleton_data, SCENE))
-    imported = re.search(r'^path="res://([^"]+)"$', vanilla[atlas_import].decode(), re.MULTILINE)
-    if not imported:
-        raise ValueError('Cannot find imported Spine atlas path')
-    native_atlas_path = imported[1]
-    native_atlas = read_pck(pck, (native_atlas_path,))[native_atlas_path]
+    vanilla_scene = read_pck(pck, (SCENE,))[SCENE]
     png = art.read_bytes()
+    angry_png = (angry_art or art.with_name('bowlbug_anthony_angry.png')).read_bytes()
     width, height, ctex = png_to_ctex(png)
+    angry_width, angry_height, angry_ctex = png_to_ctex(angry_png)
+    if (angry_width, angry_height) != (width, height):
+        raise ValueError('Both cargo textures must share the same size and fit')
     fit = read_fit(fit_path or art.with_name('atlas_fit.json'), width, height)
-
+    if fit['original_width'] * 104 != fit['original_height'] * 120:
+        raise ValueError('Logical cargo bounds must match the original 120:104 proportions')
     generated = {
-        NEW_ATLAS: make_atlas(native_atlas, width, height, fit),
-        NEW_SKELETON_DATA: make_skeleton_data(vanilla[skeleton_data]),
-        f'{BOWLBUG}/{NEW_TEXTURE}': ctex,
-        f'{ART}/anthony_silhouette.png': png,
+        f'{ART}/anthony_normal.ctex': ctex,
+        f'{ART}/anthony_angry.ctex': angry_ctex,
         f'{ART}/anthony_silhouette.json': (
-            json.dumps(dict(fit, uv_x=0, uv_y=0, uv_width=1, uv_height=1), separators=(',', ':')) + '\n'
+            json.dumps(fit, separators=(',', ':')) + '\n'
         ).encode(),
-        SCENE: make_scene(vanilla[SCENE], with_ash),
+        SCENE: make_scene(vanilla_scene),
     }
+    for expression in ('normal', 'angry'):
+        mask_width, mask_height, mask_ctex = png_to_ctex(
+            (art.parent / f'head_mask_{expression}.png').read_bytes()
+        )
+        if (mask_width, mask_height) != (width, height):
+            raise ValueError('Head masks must use the cargo texture dimensions')
+        generated[f'{ART}/head_mask_{expression}.ctex'] = mask_ctex
     for relative_path, data in generated.items():
         destination = output / relative_path
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -172,11 +141,11 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--game', type=Path, required=True, help='Game installation directory or its PCK')
     parser.add_argument('--art', type=Path, default=ROOT / 'art/bowlbug_anthony.png')
+    parser.add_argument('--angry-art', type=Path, help='Alternate PNG with the same cargo fit')
     parser.add_argument('--fit', type=Path, help='Fit JSON (default: atlas_fit.json alongside the PNG, if present)')
     parser.add_argument('--output', type=Path, default=ROOT / 'resources')
-    parser.add_argument('--without-ash', action='store_true', help='Generate the scene without its ash script for testing')
     args = parser.parse_args()
-    build(args.game, args.art, args.output, args.fit, with_ash=not args.without_ash)
+    build(args.game, args.art, args.output, args.fit, args.angry_art)
 
 
 if __name__ == '__main__':
