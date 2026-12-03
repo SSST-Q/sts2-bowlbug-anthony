@@ -1,6 +1,6 @@
 # 盛碗虫（安） · Bowlbug Anthony
 
-《杀戮尖塔 2》外观模组，已在 Steam Windows **v0.114.0** 验证。
+《杀戮尖塔 2》外观模组。本模组不声明最低游戏版本；仍需游戏提供兼容的原版盛碗虫资源。
 
 [下载安装包 BowlbugAnthony.zip](../../releases/latest/download/BowlbugAnthony.zip) · [在 Steam 创意工坊订阅](https://steamcommunity.com/sharedfiles/filedetails/?id=3848453998)
 
@@ -26,7 +26,7 @@
 
 ## 从源文件构建
 
-使用 Python 3.10 或更新版本。将下面的路径替换成你的游戏安装目录；脚本读取[所需原版资源](docs/原版资源清单.md)并打包到 `dist`：
+使用 Python 3.10 或更新版本。将下面的路径替换成你的游戏安装目录；脚本读取对应版本的[原版资源](docs/原版资源清单.md)并打包到 `dist`：
 
 ```sh
 python tools/build_mod.py --game "D:/SteamLibrary/steamapps/common/Slay the Spire 2"
